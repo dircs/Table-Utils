@@ -3,9 +3,9 @@
 							Table Utils
 						 Read Before Using
 	
-	Version: 1.2.0
+	Version: 1.3.0
 	
-	Release Version: 1.2.0
+	Release Version: 1.3.0
 
 	TODO: 
 	TableUtils.new() --> This is the normal Table. Examples:
@@ -80,6 +80,15 @@
 	    end
 	    return true
 	 end)
+	`
+
+	Table:find() -- Works like `table.find` but returns the object position:
+	`local p=Table:find(object1)
+	if p then
+		print('object found at position %d',p);
+	else
+		print('target Object could not be found');
+	end
 	`
 	
 	Table:stopProcess() --> Stops a currently running :proccess function for a table. Examples:
@@ -189,6 +198,19 @@ function TableUtils:clear()
 	self._last=0;
 	return true;
 end;
+
+function TableUtils:find(targetValue)
+    if targetValue==nil then
+        return nil;
+    end;
+    for i=self._first, self._last do
+        if self._list[i]==targetValue then
+            return(i-self._first)+1;
+        end;
+    end;
+    return nil;
+end;
+
 function TableUtils:isEmpty()
 	return self._first>self._last;
 end;
