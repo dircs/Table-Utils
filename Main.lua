@@ -68,12 +68,12 @@
 	 Table:_notify('Banana')--Output: Alert received for item Banana
 	`
 	
-	Table:proccess()-- Executes a function for every element on the table on a sequence:
+	Table:process()-- Executes a function for every element on the table on a sequence:
 	`Table:push('Loading 1')
 	 Table:push('Connecting...')
 	 Table:push('Loading 3')
 	 
-	 Table:proccess(function(item,index)
+	 Table:process(function(item,index)
 	 	print(string.format('[Index %d] Executing: %s',index,item))
 	    if item == 'Connecting...'' then
 	        return true 
@@ -91,24 +91,24 @@
 	end
 	`
 	
-	Table:stopProcess() --> Stops a currently running :proccess function for a table. Examples:
+	Table:stopProcess() --> Stops a currently running :process function for a table. Examples:
 	`Table:push('Apple A')
 	 Table:push('Apple B')
 	 Table:push('Apple C')
 	 
-	 Table:proccess(function(item,index)
+	 Table:process(function(item,index)
 	 	if item=='Apple C' then
 	 	 print('Counting reached its condition, stopping...')
 	 	 -- OR --
-	 	 Table:stopProccess()
-	 	 --return false <-Only if you don't want to use stopProccess
+	 	 Table:stopProcess()
+	 	 --return false <-Only if you don't want to use stopProcess
 	 	end
 	 	return true
 	 end)
 	`
 	
 	--INFO: This function isn't recommended for casual uses
-	Table:_run() --> A internal functon that can be used for :proccess method.
+	Table:_run() --> A internal functon that can be used for :process method.
 	
 	Table:clear() --> Destroy every existing element on the table. This function also can return true or false when realizing the action.
 	`Table:push('Banana')
@@ -130,13 +130,17 @@ local TableUtils={};
 TableUtils.__index = TableUtils
 function TableUtils.new()
 	local self=setmetatable({}, TableUtils);
-	self._list={};
+	self._list={};            -- guarda nós: {v=valor, removed=false, id=n}
 	self._first=1;
 	self._last=0;
 	self._listeners={};
 	self._isProcessing=false;
+	self._runId=0;            -- identifica o loop de process ativo
 	self._handler=nil;
 	self._destroyed=false;
+	self._pending={};         -- fila de notificações do onPush esperando a vez
+	self._notifying=false;
+	self._counter=0;          -- id sequencial de cada item adicionado
 	return self;
 end;
 function TableUtils:push(value)
@@ -148,10 +152,12 @@ function TableUtils:push(value)
 		warn('TableUtils:push() ignored: attempted to add a nil value to the table');
 		return;
 	end;
+	self._counter = self._counter + 1;
+	local node={v=value, removed=false, id=self._counter};
 	self._last = self._last + 1;
-	self._list[self._last]=value;
-	self:_notify(value);
-	--self:_run()
+	self._list[self._last]=node;
+	self:_notify(value, node);
+	self:_run();
 end;
 function TableUtils:pop()
 	if self:isEmpty() then
@@ -171,13 +177,14 @@ function TableUtils:removeAt(position)
 	if internalIndex<self._first or internalIndex>self._last then
 		return nil;
 	end;
-	local removedValue=self._list[internalIndex];
+	local node=self._list[internalIndex];
+	node.removed=true;
 	for i=internalIndex,self._last-1 do
 		self._list[i]=self._list[i+1];
 	end
 	self._list[self._last]=nil;
 	self._last = self._last-1;
-	return removedValue;
+	return node.v;
 end
 function TableUtils:remove(targetValue)
 	if targetValue==nil then
@@ -191,6 +198,18 @@ function TableUtils:remove(targetValue)
 	end;
 	return nil;
 end;
+function TableUtils:_dispatch(item, node)
+	local snapshot=table.clone(self._listeners);
+	for _,listener in ipairs(snapshot) do
+		if node and node.removed then
+			return;
+		end;
+		local success,err=pcall(listener,item,self:size());
+		if not success then
+			warn('Error ocurred on a listener while running onPush:', err);
+		end;
+	end;
+end
 function TableUtils:clear()
 	self:stopProcess();
 	self._list={};
@@ -224,39 +243,57 @@ function TableUtils:onPush(callback)
 	end;
 	table.insert(self._listeners,callback);
 end;
-function TableUtils:_notify(item)
-	for _,listener in ipairs(self._listeners) do
-		local success,err=pcall(listener,item,self:size());
-		if not success then
-			warn('Error ocurred on a listener while running onPush:', err);
+function TableUtils:_notify(item, node)
+	if node==nil then
+		self:_dispatch(item, nil);
+		return;
+	end;
+	table.insert(self._pending, node);
+	if self._notifying then
+		return;
+	end;
+	self._notifying=true;
+	while #self._pending>0 do
+		local nextNode=table.remove(self._pending,1);
+		if not nextNode.removed and not self:isDestroyed() then
+			self:_dispatch(nextNode.v, nextNode);
 		end;
 	end;
+	self._notifying=false;
 end;
 function TableUtils:peek()
 	if self:isEmpty() then return nil end
 	return self._list[self._first]
 end
 function TableUtils:_run()
-	if self._isProcessing or not self._handler or self:isEmpty() or self:isDestroyed() then 
-		return 
+	if self._isProcessing or not self._handler or self:isEmpty() or self:isDestroyed() then
+		return
 	end
 	self._isProcessing=true
+	self._runId=self._runId+1
+	local myRun=self._runId
 	task.spawn(function()
-		while not self:isEmpty() and self._isProcessing and not self:isDestroyed() do
-			local currentIndex=self._first
-			local currentItem=self:peek()
-			local success,result=pcall(self._handler,currentItem,currentIndex)
-			if success and result==true then
+		while self._isProcessing and self._runId==myRun and not self:isEmpty() and not self:isDestroyed() do
+			local node=self._list[self._first]
+			local success,result=pcall(self._handler,node.v,node.id)
+
+			if self._runId~=myRun then
+				return
+			end
+
+			if node.removed then
+			elseif success and result==true then
 				self:pop()
 			else
 				if not success then
 					print('Cannot proccess item:', result)
 				end
-				task.wait() 
+				task.wait()
 			end
 		end
-
-		self._isProcessing=false
+		if self._runId==myRun then
+			self._isProcessing=false
+		end
 	end)
 end
 
