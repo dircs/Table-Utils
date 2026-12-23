@@ -265,6 +265,10 @@ function TableUtils:peek()
 	if self:isEmpty() then return nil end
 	return self._list[self._first]
 end
+function TableUtils:list()
+	if self:isEmpty() then return nil end
+	return self._list;
+end
 function TableUtils:_run()
 	if self._isProcessing or not self._handler or self:isEmpty() or self:isDestroyed() then
 		return
